@@ -18,6 +18,8 @@ const schema = z.object({
   OBJECT_STORAGE_SECRET_KEY: z.string().optional(),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024 * 1024),
   RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  MAX_ACTIVE_PROJECTS_PER_USER: z.coerce.number().int().min(1).max(500).default(25),
+  MAX_USER_STORAGE_BYTES: z.coerce.number().int().positive().default(20 * 1024 * 1024 * 1024),
   ALLOWED_UPLOAD_TYPES: z.string().default('video/mp4,video/quicktime,video/webm,image/jpeg,image/png,audio/mpeg,audio/mp4')
 });
 

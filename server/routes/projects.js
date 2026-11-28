@@ -5,6 +5,7 @@ import { createUploadUrl, verifyUploadedObject, createDownloadUrl, deleteObject 
 import { getVideoQueue } from '../queue.js';
 import { createEditingBrief } from '../services/aiDirector.js';
 import { projectFilter, isAssetKeyForProject } from '../security/projectAccess.js';
+import { env } from '../config/env.js';
 
 const router = Router();
 const ownedBy = userId => ({ 'customer.userId': userId });
@@ -26,6 +27,8 @@ const allowedTypes = new Set(process.env.ALLOWED_UPLOAD_TYPES?.split(',') ?? ['v
 
 router.post('/', async (req, res) => {
   const input = createSchema.parse(req.body);
+  const activeProjects = await Project.countDocuments({ 'customer.userId': req.userId, status: { $in: ['draft','awaiting_uploads','queued','analysing','editing','rendering','quality_check'] } });
+  if (activeProjects >= env.MAX_ACTIVE_PROJECTS_PER_USER) return res.status(429).json({ error: { code: 'PROJECT_LIMIT_REACHED', message: 'Your account has reached its active project limit.' } });
   const project = await Project.create({ ...input, customer: { ...input.customer, userId: req.userId }, projectCode: `VD-${String(Date.now()).slice(-7)}`, status: 'awaiting_uploads' });
   res.status(201).json({ project });
 });
@@ -64,6 +67,14 @@ router.post('/:id/uploads', async (req, res) => {
   if (input.size > maxBytes) return res.status(413).json({ error: { code: 'FILE_TOO_LARGE', message: 'File exceeds the configured upload limit.' } });
   const project = await Project.findOne(projectFilter(req.params.id, req.userId));
   if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found.' } });
+  if (project.assets.length >= 50) return res.status(429).json({ error: { code: 'PROJECT_ASSET_LIMIT', message: 'A project can contain at most 50 uploaded assets.' } });
+  const usage = await Project.aggregate([
+    { $match: { 'customer.userId': req.userId } },
+    { $unwind: '$assets' },
+    { $group: { _id: null, bytes: { $sum: '$assets.size' } } }
+  ]);
+  const usedBytes = usage[0]?.bytes || 0;
+  if (usedBytes + input.size > env.MAX_USER_STORAGE_BYTES) return res.status(413).json({ error: { code: 'STORAGE_QUOTA_EXCEEDED', message: 'This upload would exceed your account storage allowance.' } });
   const signed = await createUploadUrl({ projectId: project.id, ...input });
   project.assets.push({ key: signed.key, originalName: input.fileName, mimeType: input.mimeType, size: input.size, role: input.mimeType.startsWith('audio/') ? 'music' : 'source', status: 'pending' });
   await project.save();
