@@ -27,6 +27,7 @@ const projectSchema = new mongoose.Schema({
   progress: { type: Number, min: 0, max: 100, default: 0 },
   assets: [assetSchema],
   aiBrief: { type: mongoose.Schema.Types.Mixed, default: null },
+  visualPlan: { type: mongoose.Schema.Types.Mixed, default: null },
   output: { key: String, durationSeconds: Number, width: Number, height: Number, size: Number },
   error: { code: String, message: String },
   revisionCount: { type: Number, default: 0 },

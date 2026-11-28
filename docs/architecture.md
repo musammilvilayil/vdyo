@@ -28,10 +28,10 @@ flowchart TD
 - **API:** Express, schema validation, rate limiting, health and project endpoints.
 - **Data:** MongoDB project, customer, asset and job records.
 - **Storage:** Private S3-compatible bucket; browser uploads use short-lived signed PUT URLs.
-- **AI Director:** Converts project instructions and available media metadata into a structured editing brief. It must not claim visual inspection without actual visual inputs.
+- **AI Director:** Converts the brief into a structured editing brief. During the worker stage, FFmpeg samples representative frames and a vision-capable OpenAI model selects source time ranges and shot order. The plan is validated against source durations and target runtime; sequential fallback is used when visual AI is unavailable.
 - **Queue:** Redis + BullMQ for background jobs.
-- **Render worker:** FFmpeg invoked with argument arrays (never shell interpolation), temporary working directories and bounded concurrency.
-- **Quality control:** Validate media streams, duration and dimensions before marking a project ready.
+- **Render worker:** FFprobe validates uploaded video streams; FFmpeg extracts representative frames, renders AI-selected trims, normalizes format/aspect ratio/audio, concatenates segments and probes the final output. Commands use argument arrays, temporary working directories, timeouts and bounded concurrency.
+- **Quality control:** Validate final video stream, dimensions and duration before marking a project ready. The selected shot plan is stored with the project for review.
 
 ## Project lifecycle
 
@@ -63,3 +63,8 @@ Failures move to `failed` with a machine-readable error. Customer-facing status 
 ## Current implementation boundary
 
 The repository contains the project model and API, signed-upload flow, AI edit-brief generation, queue integration, and an FFmpeg montage render pipeline. It does **not** yet perform scene-level visual analysis, semantic highlight selection, subtitle generation or creative transition design. The montage renderer is a real baseline output, not proof of full AI editing quality. Production deployment and end-to-end verification with real Clerk, database, Redis, private storage and worker services are still required.
+
+
+## Visual editing boundary
+
+The current vision pass samples three representative frames per uploaded clip. It can choose and order time ranges based on those samples, but it does not inspect every frame or guarantee perfect semantic moment detection. The worker falls back to a sequential edit if the vision provider is unavailable. Speech transcription, subtitles, licensed music retrieval, creative transitions and a manual nonlinear timeline remain future work.

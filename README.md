@@ -19,15 +19,15 @@ VDYO is a web-first video editing workspace. Customers sign in, create projects,
 - Clerk session verification and per-user project scoping for project operations.
 - MongoDB project and asset model.
 - Private S3-compatible storage with signed browser uploads, upload-size and declared content-type checks, worker downloads and final export uploads.
-- OpenAI structured editing brief, with an explicit fallback when no API key is configured.
+- OpenAI structured editing brief and sampled-frame visual analysis. The worker extracts representative frames from each clip; the vision model selects and orders bounded source time ranges. A deterministic fallback is used when AI is unavailable.
 - Redis/BullMQ background queue.
-- FFmpeg worker that creates a real first-pass MP4 montage from uploaded video clips, normalizes aspect ratio/audio, concatenates clips and probes the output.
+- FFmpeg worker that samples footage, applies the AI-selected clip order and trims, normalizes aspect ratio/audio, concatenates the selected shots and probes the output.
 - Customer-authorized project deletion for its stored source and export objects.
 - GitHub Actions workflow for dependency installation, frontend build, backend syntax checks and automated unit tests.
 
 ## Honest feature boundaries
 
-VDYO is currently an AI-assisted editing workflow, not yet a full autonomous creative editor. The AI Director plans from the customer's instructions and file metadata; visual scene understanding, highlight ranking and content-aware clip selection are not implemented. The renderer is a deterministic montage: it does not yet generate subtitles, select licensed music, add creative transitions, or support image-only/audio-only projects. Do not describe these capabilities as complete until implemented and tested.
+VDYO now performs a first layer of visual understanding: it samples representative frames from each uploaded clip and uses the configured vision-capable OpenAI model to choose and order source time ranges. The chosen ranges are validated against source durations and the target runtime. If the AI provider is unavailable, the worker falls back to a sequential montage. This is not yet a full nonlinear editor or a frame-by-frame semantic understanding system. Automatic speech transcription, word-timed subtitles, licensed music sourcing/mixing, creative transitions, manual timeline editing, image-only projects and audio-only projects are not implemented.
 
 WhatsApp messaging, WhatsApp webhooks, payment processing and payment-provider webhooks are intentionally not part of this product scope.
 
@@ -59,7 +59,7 @@ Run the frontend and API in separate terminals; run the worker in a third termin
 ## Security and production readiness
 
 - Configure Clerk keys and verify cross-account denial with end-to-end tests.
-- Verify actual media signatures/checksums, not only browser-declared MIME types; add malware scanning.
+- Add content-signature/checksum verification and malware scanning; FFprobe validates that uploaded objects contain readable video streams before rendering.
 - Keep source and export objects private; use short-lived signed URLs.
 - Isolate FFmpeg workers and enforce CPU, memory, duration, file-size and codec/protocol limits.
 - Add scheduled retention, audit events, backups, observability and load testing.
