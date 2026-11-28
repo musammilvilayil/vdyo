@@ -21,11 +21,11 @@ const visualPlanSchema = {
   type: 'object', additionalProperties: false,
   properties: {
     narrativeArc: { type: 'string' },
-    shots: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'object', additionalProperties: false,
+    shots: { type: 'array', items: { type: 'object', additionalProperties: false,
       properties: {
         sourceIndex: { type: 'integer' }, startSeconds: { type: 'number' }, endSeconds: { type: 'number' },
         purpose: { type: 'string' }, editingNotes: { type: 'string' }
-      }, required: ['sourceIndex','startSeconds",'endSeconds','purpose','editingNotes']
+      }, required: ['sourceIndex','startSeconds','endSeconds','purpose','editingNotes']
     } }
   }, required: ['narrativeArc','shots']
 };

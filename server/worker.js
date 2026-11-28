@@ -83,7 +83,8 @@ async function renderProject(project, job) {
       console.warn('[worker] visual analysis unavailable; using safe fallback:', error.message);
       visualPlan = { mode: 'fallback', narrativeArc: 'Visual analysis failed; clips were arranged sequentially.', shots: clips.map((clip, index) => ({ sourceIndex: index, startSeconds: 0, endSeconds: Math.min(clip.durationSeconds, target / clips.length), purpose: index === 0 ? 'Opening' : 'Story', editingNotes: 'Sequential fallback segment.' })) };
     }
-    project.visualPlan = visualPlan\n    await project.save();
+    project.visualPlan = visualPlan;
+    await project.save();
 
     const selectedShots = [];
     let remaining = target;
