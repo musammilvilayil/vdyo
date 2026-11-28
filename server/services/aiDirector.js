@@ -37,7 +37,7 @@ export async function createVisualEditPlan(project, clips) {
   const client = new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 90_000, maxRetries: 2 });
   const content = [{ type: 'text', text: JSON.stringify({
     task: 'Create an engaging edit using the sampled frames. Each frame is labelled with its source clip index and timestamp. Choose actual time ranges around the supplied timestamps; do not invent events outside what the frames support.',
-    project: { title: project.title, format: project.format, targetDurationSeconds: project.targetDurationSeconds, aspectRatio: project.aspectRatio, style: project.style, instructions: project.instructions },
+    project: { title: project.title, format: project.format, targetDurationSeconds: project.targetDurationSeconds, aspectRatio: project.aspectRatio, style: project.style, instructions: project.instructions, revisionFeedback: project.revisionFeedback || '' },
     clips: clips.map(clip => ({ sourceIndex: clip.sourceIndex, fileName: clip.originalName, durationSeconds: clip.durationSeconds, frames: clip.frames.map(frame => ({ timestampSeconds: frame.timestampSeconds })) }))
   }) }];
   for (const clip of clips) for (const frame of clip.frames || []) {
@@ -80,7 +80,7 @@ export async function createEditingBrief(project, assets) {
       response_format: { type: 'json_schema', json_schema: { name: 'vdyo_editing_brief', strict: true, schema: briefSchema } },
       messages: [
         { role: 'system', content: 'You are VDYO, a professional video editor and creative director. Produce a practical brief from the customer instructions and file metadata. Do not claim to have visually inspected media. Never recommend unlicensed copyrighted music.' },
-        { role: 'user', content: JSON.stringify({ title: project.title, format: project.format, targetDurationSeconds: project.targetDurationSeconds, aspectRatio: project.aspectRatio, style: project.style, instructions: project.instructions, assets: assets.map(({ originalName, mimeType, size, durationSeconds }) => ({ originalName, mimeType, size, durationSeconds })) }) }
+        { role: 'user', content: JSON.stringify({ title: project.title, format: project.format, targetDurationSeconds: project.targetDurationSeconds, aspectRatio: project.aspectRatio, style: project.style, instructions: project.instructions, revisionFeedback: project.revisionFeedback || '', assets: assets.map(({ originalName, mimeType, size, durationSeconds }) => ({ originalName, mimeType, size, durationSeconds })) }) }
       ]
     });
     return { mode: 'ai', ...JSON.parse(response.choices?.[0]?.message?.content || '{}') };

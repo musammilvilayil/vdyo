@@ -28,6 +28,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [revisionFeedback, setRevisionFeedback] = useState('');
   const fileRef = useRef(null);
 
   const load = useCallback(async () => {
@@ -99,6 +100,18 @@ function App() {
     finally { setBusy(false); }
   }
 
+  async function createRevision() {
+    if (!selected?._id || revisionFeedback.trim().length < 3) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const data = await api(`/projects/${selected._id}/revisions`, { method: 'POST', body: JSON.stringify({ feedback: revisionFeedback.trim() }) });
+      setSelected(data.project); setRevisionFeedback('');
+      setNotice('Revision queued. Your previous export will remain available until the new one is ready.');
+      await load();
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+
   async function openProject(project) {
     setSelected(project);
     try { const data = await api(`/projects/${project._id}`); setSelected(data.project); }
@@ -156,9 +169,11 @@ function App() {
       <div className="drawer-status"><span className={`status-pill ${statusTone[selected.status] || 'muted'}`}>{pretty(selected.status)}</span><span>{selected.progress || 0}% complete</span></div><div className="large-progress"><i style={{ width: `${selected.progress || 0}%` }}/></div>
       <div className="drawer-block"><h3>Editing brief</h3><p>{selected.aiBrief?.creativeDirection || selected.instructions || 'Create a project brief and upload footage to let the AI Director plan the edit.'}</p>{selected.aiBrief?.hook && <div className="brief-hook"><b>Opening hook</b><span>{selected.aiBrief.hook}</span></div>}{selected.aiBrief?.sequence?.length > 0 && <ol className="brief-sequence">{selected.aiBrief.sequence.map((item,index)=><li key={index}><b>{item.purpose}</b><small>{item.suggestedDurationSeconds}s · {item.editingNotes}</small></li>)}</ol>}</div>
       {selected.visualPlan?.shots?.length > 0 && <div className="drawer-block"><h3>AI scene selection</h3><p>{selected.visualPlan.narrativeArc}</p><ol className="brief-sequence">{selected.visualPlan.shots.map((shot,index)=><li key={index}><b>{shot.purpose}</b><small>Clip {shot.sourceIndex + 1} · {Number(shot.startSeconds).toFixed(1)}–{Number(shot.endSeconds).toFixed(1)}s · {shot.editingNotes}</small></li>)}</ol><small className="plan-mode">{selected.visualPlan.mode === 'ai' ? 'Visual AI analysis' : 'Sequential fallback edit'}</small></div>}
-      {selected.output?.downloadUrl && <div className="drawer-block output-card"><h3>Final export</h3><p>{Math.round(selected.output.durationSeconds)}s · {selected.output.width}×{selected.output.height} · {(selected.output.size / 1024 / 1024).toFixed(1)} MB</p><a className="primary-btn full" href={selected.output.downloadUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={16}/> Download MP4</a></div>}
-      <div className="drawer-block"><div className="block-heading"><h3>Source media</h3><button className="text-action" onClick={() => fileRef.current?.click()}><Plus size={14}/> Add files</button></div><input ref={fileRef} hidden type="file" multiple accept="video/mp4,video/quicktime,video/webm" onChange={event => uploadFiles(event.target.files)}/>{selected.assets?.length ? selected.assets.map(asset => <div className="asset-row" key={asset._id || asset.key}><FileVideo2 size={17}/><span><b>{asset.originalName}</b><small>{(asset.size / 1024 / 1024).toFixed(1)} MB · {pretty(asset.status)}</small></span>{asset.downloadUrl && <a href={asset.downloadUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={15}/></a>}</div>) : <button className="upload-zone" onClick={() => fileRef.current?.click()}><CloudUpload size={24}/><b>Upload raw footage</b><small>MP4, MOV or WebM video</small></button>}</div>
-      <div className="drawer-actions"><button className="secondary-btn full" onClick={() => fileRef.current?.click()}><CloudUpload size={16}/> Upload media</button><button className="primary-btn full" disabled={busy || !selected.assets?.some(asset => asset.status === 'uploaded' && asset.mimeType?.startsWith('video/')) || ['queued','analysing','rendering','quality_check'].includes(selected.status)} onClick={startAI}>{busy ? <LoaderCircle className="spin" size={16}/> : <WandSparkles size={16}/>} Generate & render MP4</button></div>
+      {selected.output?.downloadUrl && <div className="drawer-block output-card"><h3>Final export</h3><p>{Math.round(selected.output.durationSeconds)}s · {selected.output.width}×{selected.output.height} · {(selected.output.size / 1024 / 1024).toFixed(1)} MB</p><a className="primary-btn full" href={selected.output.downloadUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={16}/> Download MP4</a>{selected.output.captionsUrl && <a className="text-action" href={selected.output.captionsUrl} target="_blank" rel="noreferrer">Download captions (SRT)</a>}</div>}
+      <div className="drawer-block"><div className="block-heading"><h3>Source media</h3><button className="text-action" onClick={() => fileRef.current?.click()}><Plus size={14}/> Add files</button></div><input ref={fileRef} hidden type="file" multiple accept="video/mp4,video/quicktime,video/webm,image/jpeg,image/png,audio/mpeg,audio/mp4" onChange={event => uploadFiles(event.target.files)}/>{selected.assets?.length ? selected.assets.map(asset => <div className="asset-row" key={asset._id || asset.key}><FileVideo2 size={17}/><span><b>{asset.originalName}</b><small>{(asset.size / 1024 / 1024).toFixed(1)} MB · {pretty(asset.status)}</small></span>{asset.downloadUrl && <a href={asset.downloadUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={15}/></a>}</div>) : <button className="upload-zone" onClick={() => fileRef.current?.click()}><CloudUpload size={24}/><b>Upload raw footage</b><small>Video, image or audio files</small></button>}</div>
+      {selected.revisionHistory?.length > 0 && <div className="drawer-block"><h3>Previous versions</h3>{selected.revisionHistory.slice().reverse().map((revision,index)=><div className="asset-row" key={revision.revisionNumber || index}><Film size={16}/><span><b>Version {revision.revisionNumber || index + 1}</b><small>{revision.feedback || 'Previous export'} · {formatDate(revision.createdAt)}</small></span>{revision.output?.downloadUrl && <a href={revision.output.downloadUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={15}/></a>}</div>)}</div>}
+      {selected.output?.key && <div className="drawer-block"><h3>Request a revision</h3><p>Describe what should change. VDYO will create a new version and keep the previous export.</p><textarea className="revision-textarea" rows="3" value={revisionFeedback} onChange={event => setRevisionFeedback(event.target.value)} placeholder="e.g. Make the opening faster, use more product close-ups, and keep the ending under 3 seconds."/><button className="primary-btn full" disabled={busy || revisionFeedback.trim().length < 3} onClick={createRevision}><WandSparkles size={15}/> Regenerate with feedback</button></div>}
+      <div className="drawer-actions"><button className="secondary-btn full" onClick={() => fileRef.current?.click()}><CloudUpload size={16}/> Upload media</button><button className="primary-btn full" disabled={busy || !selected.assets?.some(asset => asset.status === 'uploaded' && (asset.mimeType?.startsWith('video/') || asset.mimeType?.startsWith('image/'))) || ['queued','analysing','rendering','quality_check'].includes(selected.status)} onClick={startAI}>{busy ? <LoaderCircle className="spin" size={16}/> : <WandSparkles size={16}/>} Generate & render MP4</button></div>
       {selected.error?.message && <div className="alert error">{selected.error.message}</div>}
     </aside></div>}
 

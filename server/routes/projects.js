@@ -47,8 +47,14 @@ router.get('/:id', async (req, res) => {
   const assets = await Promise.all((project.assets || []).map(async asset => ({
     ...asset, downloadUrl: asset.status === 'uploaded' ? await createDownloadUrl(asset.key).catch(() => null) : null
   })));
-  const output = project.output?.key ? { ...project.output, downloadUrl: await createDownloadUrl(project.output.key).catch(() => null) } : project.output;
-  res.json({ project: { ...project, assets, output } });
+  const signOutput = async output => output?.key ? {
+    ...output,
+    downloadUrl: await createDownloadUrl(output.key).catch(() => null),
+    captionsUrl: output.captionsKey ? await createDownloadUrl(output.captionsKey).catch(() => null) : null
+  } : output;
+  const output = await signOutput(project.output);
+  const revisionHistory = await Promise.all((project.revisionHistory || []).map(async revision => ({ ...revision, output: await signOutput(revision.output) })));
+  res.json({ project: { ...project, assets, output, revisionHistory } });
 });
 
 router.post('/:id/uploads', async (req, res) => {
@@ -59,7 +65,7 @@ router.post('/:id/uploads', async (req, res) => {
   const project = await Project.findOne(projectFilter(req.params.id, req.userId));
   if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found.' } });
   const signed = await createUploadUrl({ projectId: project.id, ...input });
-  project.assets.push({ key: signed.key, originalName: input.fileName, mimeType: input.mimeType, size: input.size, status: 'pending' });
+  project.assets.push({ key: signed.key, originalName: input.fileName, mimeType: input.mimeType, size: input.size, role: input.mimeType.startsWith('audio/') ? 'music' : 'source', status: 'pending' });
   await project.save();
   res.status(201).json(signed);
 });
@@ -78,10 +84,43 @@ router.post('/:id/uploads/complete', async (req, res) => {
   res.json({ ok: true, assetId: asset.id });
 });
 
+
+router.patch('/:id', async (req, res) => {
+  const schema = z.object({
+    title: z.string().trim().min(2).max(140).optional(),
+    style: z.string().max(1000).optional(),
+    instructions: z.string().max(5000).optional(),
+    targetDurationSeconds: z.number().int().min(5).max(3600).optional(),
+    aspectRatio: z.enum(['9:16','16:9','1:1','4:5']).optional()
+  }).refine(value => Object.keys(value).length > 0, { message: 'Provide at least one project field to update.' });
+  const input = schema.parse(req.body);
+  const project = await Project.findOneAndUpdate(projectFilter(req.params.id, req.userId), { $set: input }, { new: true, runValidators: true });
+  if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found.' } });
+  res.json({ project });
+});
+
+router.post('/:id/revisions', async (req, res) => {
+  const schema = z.object({ feedback: z.string().trim().min(3).max(2000) });
+  const { feedback } = schema.parse(req.body);
+  const project = await Project.findOne(projectFilter(req.params.id, req.userId));
+  if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found.' } });
+  if (!project.output?.key) return res.status(409).json({ error: { code: 'REVISION_REQUIRES_EXPORT', message: 'Generate the first export before requesting a revision.' } });
+  if (['queued','analysing','editing','rendering','quality_check'].includes(project.status)) return res.status(409).json({ error: { code: 'PROJECT_ALREADY_PROCESSING', message: 'This project is already being processed.' } });
+  const queue = getVideoQueue();
+  project.revisionFeedback = feedback;
+  project.status = 'queued';
+  project.progress = 5;
+  project.error = undefined;
+  await project.save();
+  const job = await queue.add('process-project', { projectId: project.id }, { jobId: `${project.id}-revision-${Date.now()}` });
+  res.status(202).json({ project, jobId: job.id });
+});
+
 router.delete('/:id', async (req, res) => {
   const project = await Project.findOne(projectFilter(req.params.id, req.userId));
   if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found.' } });
-  const keys = [...(project.assets || []).map(asset => asset.key), project.output?.key].filter(Boolean);
+  const revisionKeys = (project.revisionHistory || []).flatMap(revision => [revision.output?.key, revision.output?.captionsKey]);
+  const keys = [...(project.assets || []).map(asset => asset.key), project.output?.key, project.output?.captionsKey, ...revisionKeys].filter(Boolean);
   for (const key of keys) await deleteObject(key);
   await project.deleteOne();
   res.sendStatus(204);
@@ -90,10 +129,10 @@ router.delete('/:id', async (req, res) => {
 router.post('/:id/process', async (req, res) => {
   const project = await Project.findOne(projectFilter(req.params.id, req.userId));
   if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found.' } });
-  if (!project.assets.some(asset => asset.status === 'uploaded' && asset.mimeType.startsWith('video/'))) return res.status(409).json({ error: { code: 'NO_VIDEO_ASSETS', message: 'Upload at least one verified video clip before rendering.' } });
+  if (!project.assets.some(asset => asset.status === 'uploaded' && (asset.mimeType.startsWith('video/') || asset.mimeType.startsWith('image/')))) return res.status(409).json({ error: { code: 'NO_VISUAL_ASSETS', message: 'Upload at least one verified video or image. Audio uploads are added as a music bed.' } });
   if (['queued','analysing','editing','rendering','quality_check'].includes(project.status)) return res.status(409).json({ error: { code: 'PROJECT_ALREADY_PROCESSING', message: 'This project is already being processed.' } });
   const queue = getVideoQueue();
-  const brief = await createEditingBrief(project, project.assets.filter(asset => asset.status === 'uploaded'));
+  const brief = await createEditingBrief({ ...project.toObject(), revisionFeedback: project.revisionFeedback || '' }, project.assets.filter(asset => asset.status === 'uploaded'));
   project.aiBrief = brief;
   project.status = 'queued';
   project.progress = 5;

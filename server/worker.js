@@ -3,10 +3,12 @@ import { Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import mongoose from 'mongoose';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import OpenAI from 'openai';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { env } from './config/env.js';
+import { env, hasAI } from './config/env.js';
 import { Project } from './models/Project.js';
 import { downloadObjectToFile, uploadFile } from './services/storage.js';
 import { createVisualEditPlan } from './services/aiDirector.js';
@@ -36,13 +38,16 @@ async function probe(file) {
   return JSON.parse(result.stdout);
 }
 
-async function sampleFrames(file, duration, work, sourceIndex) {
-  const samples = [...new Set([Math.min(duration * 0.15, Math.max(0, duration - 0.2)), duration * 0.5, Math.max(0, duration * 0.85)])];
+async function sampleFrames(file, duration, work, sourceIndex, isImage = false) {
+  const samples = isImage ? [0] : [...new Set([Math.min(duration * 0.15, Math.max(0, duration - 0.2)), duration * 0.5, Math.max(0, duration * 0.85)])];
   const frames = [];
   for (let index = 0; index < samples.length; index++) {
     const timestampSeconds = Math.max(0, Math.min(duration - 0.05, samples[index]));
     const framePath = join(work, `frame-${sourceIndex}-${index}.jpg`);
-    await run(ffmpeg, ['-y', '-ss', String(timestampSeconds), '-i', file, '-frames:v', '1', '-vf', 'scale=512:-2', '-q:v', '5', framePath], { timeoutMs: 45_000 });
+    const args = ['-y'];
+    if (!isImage) args.push('-ss', String(timestampSeconds));
+    args.push('-i', file, '-frames:v', '1', '-vf', 'scale=512:-2', '-q:v', '5', framePath);
+    await run(ffmpeg, args, { timeoutMs: 45_000 });
     const bytes = await readFile(framePath);
     if (bytes.length && bytes.length < 2 * 1024 * 1024) frames.push({ timestampSeconds, base64: bytes.toString('base64') });
     await rm(framePath, { force: true });
@@ -50,9 +55,37 @@ async function sampleFrames(file, duration, work, sourceIndex) {
   return frames;
 }
 
+
+async function createCaptions(videoPath, work) {
+  if (!hasAI) return null;
+  const audioPath = join(work, 'caption-audio.mp3');
+  const srtPath = join(work, 'captions.srt');
+  const timestamp = seconds => {
+    const ms = Math.max(0, Math.round(Number(seconds || 0) * 1000));
+    const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000), r = ms % 1000;
+    return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')},${String(r).padStart(3,'0')}`;
+  };
+  try {
+    await run(ffmpeg, ['-y', '-i', videoPath, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '32k', audioPath], { timeoutMs: 300000 });
+    const audioStats = await stat(audioPath);
+    if (!audioStats.size || audioStats.size > 24 * 1024 * 1024) return null;
+    const client = new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 120000, maxRetries: 1 });
+    const transcript = await client.audio.transcriptions.create({ file: createReadStream(audioPath), model: 'whisper-1', response_format: 'verbose_json', timestamp_granularities: ['segment'] });
+    const segments = (transcript.segments || []).filter(item => String(item.text || '').trim() && Number(item.end) > Number(item.start));
+    if (!segments.length) return null;
+    const srt = segments.map((item, index) => `${index + 1}\n${timestamp(item.start)} --> ${timestamp(item.end)}\n${String(item.text).trim()}\n`).join('\n');
+    await writeFile(srtPath, srt, 'utf8');
+    return srtPath;
+  } catch (error) {
+    console.warn('[worker] automatic captions unavailable:', error.message);
+    return null;
+  }
+}
+
 async function renderProject(project, job) {
-  const videos = project.assets.filter(asset => asset.status === 'uploaded' && asset.mimeType.startsWith('video/'));
-  if (!videos.length) throw Object.assign(new Error('Upload at least one verified video clip.'), { code: 'NO_VIDEO_ASSETS' });
+  const videos = project.assets.filter(asset => asset.status === 'uploaded' && (asset.mimeType.startsWith('video/') || asset.mimeType.startsWith('image/')));
+  const musicAsset = project.assets.find(asset => asset.status === 'uploaded' && asset.mimeType.startsWith('audio/'));
+  if (!videos.length) throw Object.assign(new Error('Upload at least one verified video or image. Audio files can be added as a music bed.'), { code: 'NO_VISUAL_ASSETS' });
   const work = await mkdtemp(join(tmpdir(), 'vdyo-'));
   try {
     const size = dimensions[project.aspectRatio] || dimensions['9:16'];
@@ -91,7 +124,7 @@ async function renderProject(project, job) {
     for (const shot of visualPlan.shots || []) {
       const clip = clips.find(item => item.sourceIndex === shot.sourceIndex);
       if (!clip || remaining < 0.5) continue;
-      const start = Math.max(0, Math.min(clip.durationSeconds - 0.1, Number(shot.startSeconds) || 0));
+      const start = clip.isImage ? 0 : Math.max(0, Math.min(clip.durationSeconds - 0.1, Number(shot.startSeconds) || 0));
       const end = Math.min(clip.durationSeconds, Number(shot.endSeconds) || clip.durationSeconds);
       const duration = Math.min(end - start, remaining);
       if (duration < 0.5) continue;
@@ -104,7 +137,9 @@ async function renderProject(project, job) {
     for (let index = 0; index < selectedShots.length; index++) {
       const shot = selectedShots[index];
       const output = join(work, `segment-${index}.mp4`);
-      const args = ['-y', '-ss', String(shot.startSeconds), '-i', shot.source.path];
+      const args = ['-y'];
+      if (shot.source.isImage) args.push('-loop', '1', '-t', String(shot.durationSeconds), '-i', shot.source.path);
+      else args.push('-ss', String(shot.startSeconds), '-i', shot.source.path);
       if (!shot.source.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
       args.push('-t', String(shot.durationSeconds), '-map', '0:v:0');
       args.push(...(shot.source.hasAudio ? ['-map', '0:a:0?'] : ['-map', '1:a:0']));
@@ -124,6 +159,16 @@ async function renderProject(project, job) {
     await run(ffmpeg, ['-y', '-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', '-movflags', '+faststart', rendered]);
     await Project.updateOne({ _id: project._id }, { status: 'quality_check', progress: 84 });
 
+    const captionsPath = await createCaptions(rendered, work);
+    if (captionsPath) {
+      const captioned = join(work, 'captioned.mp4');
+      try {
+        await run(ffmpeg, ['-y', '-i', rendered, '-vf', `subtitles=${captionsPath}`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'copy', '-movflags', '+faststart', captioned]);
+        rendered = captioned;
+      } catch (error) {
+        console.warn('[worker] subtitle burn-in unavailable; SRT sidecar will be kept:', error.message);
+      }
+    }
     const qc = await probe(rendered);
     const qcVideo = (qc.streams || []).find(stream => stream.codec_type === 'video');
     const outputDuration = Number(qc.format?.duration || 0);
@@ -132,7 +177,12 @@ async function renderProject(project, job) {
     }
     const outputKey = `projects/${project._id}/exports/${Date.now()}-vdyo-final.mp4`;
     const uploaded = await uploadFile(outputKey, rendered);
-    return { key: outputKey, size: uploaded.size, durationSeconds: outputDuration, width: Number(qcVideo.width), height: Number(qcVideo.height) };
+    let captionsKey;
+    if (captionsPath) {
+      captionsKey = `projects/${project._id}/exports/${Date.now()}-captions.srt`;
+      await uploadFile(captionsKey, captionsPath, 'application/x-subrip');
+    }
+    return { key: outputKey, captionsKey, size: uploaded.size, durationSeconds: outputDuration, width: Number(qcVideo.width), height: Number(qcVideo.height) };
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -144,6 +194,8 @@ const worker = new Worker('vdyo-video-jobs', async job => {
   try {
     project.status = 'analysing'; project.progress = 5; project.error = undefined; await project.save();
     const output = await renderProject(project, job);
+    if (project.output?.key) project.revisionHistory.push({ revisionNumber: project.revisionCount, feedback: project.revisionFeedback || '', output: project.output, visualPlan: project.visualPlan, createdAt: new Date() });
+    project.revisionCount += 1; project.revisionFeedback = '';
     project.status = 'ready'; project.progress = 100; project.output = output;
     project.completedAt = new Date(); project.error = undefined;
     await project.save();

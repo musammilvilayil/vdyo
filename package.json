@@ -10,7 +10,8 @@
     "server": "node server/index.js",
     "worker": "node server/worker.js",
     "check": "find server -name \"*.js\" -print0 | xargs -0 -n1 node --check && node --check vite.config.js",
-    "test": "node --test"
+    "test": "node --test",
+    "retention": "node server/retention.js"
   },
   "dependencies": {
     "express": "^4.21.2",
