@@ -10,8 +10,6 @@ import { clerkMiddleware, getAuth } from '@clerk/express';
 import { connectDatabase } from './db.js';
 import healthRouter from './routes/health.js';
 import projectsRouter from './routes/projects.js';
-import paymentsRouter from './routes/payments.js';
-import webhooksRouter from './routes/webhooks.js';
 
 const app = express();
 const clerkConfigured = Boolean(env.CLERK_PUBLISHABLE_KEY && env.CLERK_SECRET_KEY);
@@ -32,10 +30,8 @@ function requireUser(req, res, next) {
   next();
 }
 
-app.use('/api/webhooks', webhooksRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/projects', requireUser, projectsRouter);
-app.use('/api/payments', requireUser, paymentsRouter);
 
 app.use((_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } }));
 app.use((error, _req, res, _next) => {

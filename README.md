@@ -1,46 +1,49 @@
-# VDYO — AI Video Studio
+# VDYO — AI Video Editing Studio
 
-VDYO is an AI-assisted video editing studio with an authenticated web workspace and a WhatsApp Cloud API entry point. Customers upload private footage, request an editing plan, and can pay for completed projects.
+VDYO is a web-first video editing workspace. Customers sign in, create projects, upload private source footage, describe the desired edit, generate an AI-assisted creative brief, render a first-pass video and review/download the result.
 
 ## Product workflow
 
-1. Create a video project and select format, aspect ratio, duration and style.
-2. Upload source footage to private object storage using short-lived signed URLs.
-3. The AI Director turns the brief and available file metadata into a structured editing plan.
-4. Redis/BullMQ schedules a background render.
-5. The FFmpeg worker downloads registered source clips, normalizes them to the requested aspect ratio, trims clips to a target segment length, concatenates them and probes the exported MP4.
-6. Only after the MP4 is uploaded and passes basic stream/duration/dimension checks is the project marked ready.
+1. Sign in with Clerk and create a video project.
+2. Upload source video clips to private S3-compatible object storage using short-lived signed URLs.
+3. The AI Director converts the customer's brief and available file metadata into a structured editing plan. It does not claim to visually inspect footage.
+4. Redis/BullMQ schedules the background render.
+5. The FFmpeg worker downloads registered source clips, normalizes them to the requested aspect ratio, trims and concatenates them.
+6. FFprobe checks that the resulting MP4 has valid video dimensions and duration before it is uploaded and the project is marked ready.
+7. The customer previews and downloads the completed output from their authenticated project workspace.
 
 ## Implemented
 
-- Responsive React/Vite studio dashboard with project creation, search, status overview and project detail drawer.
-- Express API with validation, rate limiting, security headers, CORS and dependency health reporting.
+- Responsive React/Vite studio dashboard with Clerk sign-in, project creation, search, status overview and project detail.
+- Express API with schema validation, rate limiting, security headers, CORS and dependency health reporting.
+- Clerk session verification and per-user project scoping for project operations.
 - MongoDB project and asset model.
-- S3-compatible private storage with signed browser uploads, verified upload sizes, worker downloads and final export uploads.
+- Private S3-compatible storage with signed browser uploads, upload-size and declared content-type checks, worker downloads and final export uploads.
 - OpenAI structured editing brief, with an explicit fallback when no API key is configured.
 - Redis/BullMQ background queue.
-- FFmpeg worker that creates a real MP4 montage from uploaded video clips, normalizes aspect ratio and audio, concatenates clips, performs output media checks and stores the final export.
-- CI workflow that installs dependencies, builds the web app and checks backend JavaScript syntax.
+- FFmpeg worker that creates a real first-pass MP4 montage from uploaded video clips, normalizes aspect ratio/audio, concatenates clips and probes the output.
+- Customer-authorized project deletion for its stored source and export objects.
+- GitHub Actions workflow for dependency installation, frontend build, backend syntax checks and automated unit tests.
 
 ## Honest feature boundaries
 
-The renderer is a deterministic first-pass montage renderer, not a full creative AI editor. It does not yet understand scenes visually, rank moments, generate subtitles, select licensed music, add transitions or support image-only projects. The AI Director creates an edit brief from user instructions and file metadata; it does not claim to have watched the footage.
+VDYO is currently an AI-assisted editing workflow, not yet a full autonomous creative editor. The AI Director plans from the customer's instructions and file metadata; visual scene understanding, highlight ranking and content-aware clip selection are not implemented. The renderer is a deterministic montage: it does not yet generate subtitles, select licensed music, add creative transitions, or support image-only/audio-only projects. Do not describe these capabilities as complete until implemented and tested.
 
-Clerk sign-in/sign-up is integrated in the web client. Express verifies Clerk sessions and scopes project reads/writes to the authenticated Clerk user. Production requires real Clerk keys, MongoDB, Redis, private object storage and an FFmpeg worker. WhatsApp currently supports secure text-message ingress and a guided upload-workspace handoff; automated media ingestion and conversational editing are not implemented. Payments require real Razorpay credentials. The renderer is still a deterministic montage, not semantic AI editing. Scheduled retention, malware scanning, audit logs, observability, backups and production deployment remain production work.
+WhatsApp messaging, WhatsApp webhooks, payment processing and payment-provider webhooks are intentionally not part of this product scope.
 
 ## Local development
 
 Requirements: Node.js 22+, MongoDB, Redis, an S3-compatible private bucket, and FFmpeg + FFprobe on the worker host.
 
-\`\`\`bash
+```bash
 npm install
 cp .env.example .env
 npm run server
 npm run dev
 npm run worker
-\`\`\`
+```
 
-Run the frontend and API in separate terminals; run the worker in a third terminal. Configure the environment variables in .env. The worker needs access to the same private object-storage bucket as the API.
+Run the frontend and API in separate terminals; run the worker in a third terminal. Configure the environment variables in `.env`. The worker needs access to the same private object-storage bucket as the API.
 
 ## API
 
@@ -49,18 +52,16 @@ Run the frontend and API in separate terminals; run the worker in a third termin
 - GET /api/projects — paginated project list.
 - GET /api/projects/:id — project, expiring source links and final export link.
 - POST /api/projects/:id/uploads — create a signed upload URL.
-- POST /api/projects/:id/uploads/complete — verify uploaded object size.
+- POST /api/projects/:id/uploads/complete — verify uploaded object size and declared content type.
 - POST /api/projects/:id/process — generate an editing brief and enqueue a render.
 - DELETE /api/projects/:id — delete an owned project and associated media.
-- POST /api/payments/orders and POST /api/payments/verify — create and verify a Razorpay payment.
-- GET/POST /api/webhooks/whatsapp — Meta webhook verification and signed inbound messages.
-- POST /api/webhooks/razorpay — signed payment event receiver.
 
-## Security before production
+## Security and production readiness
 
 - Configure Clerk keys and verify cross-account denial with end-to-end tests.
-- Verify media content and checksums, not only browser MIME types.
+- Verify actual media signatures/checksums, not only browser-declared MIME types; add malware scanning.
 - Keep source and export objects private; use short-lived signed URLs.
-- Isolate FFmpeg workers and enforce CPU, memory, duration and file-size quotas.
-- Add malware scanning, scheduled retention, audit events, backups, observability and load testing.
+- Isolate FFmpeg workers and enforce CPU, memory, duration, file-size and codec/protocol limits.
+- Add scheduled retention, audit events, backups, observability and load testing.
+- Add integration tests for storage, queue, worker rendering and project lifecycle.
 - Do not mark a project ready until an output object exists and passes output validation.

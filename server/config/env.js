@@ -17,16 +17,7 @@ const schema = z.object({
   OBJECT_STORAGE_ACCESS_KEY: z.string().optional(),
   OBJECT_STORAGE_SECRET_KEY: z.string().optional(),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024 * 1024),
-  ALLOWED_UPLOAD_TYPES: z.string().default('video/mp4,video/quicktime,video/webm,image/jpeg,image/png,audio/mpeg,audio/mp4'),
-  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
-  WHATSAPP_APP_SECRET: z.string().optional(),
-  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
-  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
-  PUBLIC_APP_URL: z.string().url().optional(),
-  RAZORPAY_KEY_ID: z.string().optional(),
-  RAZORPAY_KEY_SECRET: z.string().optional(),
-  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
-  VDYO_PRICE_INR: z.coerce.number().positive().default(499)
+  ALLOWED_UPLOAD_TYPES: z.string().default('video/mp4,video/quicktime,video/webm,image/jpeg,image/png,audio/mpeg,audio/mp4')
 });
 
 export const env = schema.parse(process.env);
